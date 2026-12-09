@@ -26,6 +26,7 @@ dependencies = [
     "transformers==4.57.6",
     "numpy<2",
     "langchain-groq>=1.2.1",
+    "python-multipart>=0.0.34",
 ]
 
 [project.scripts]

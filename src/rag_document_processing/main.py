@@ -1,15 +1,19 @@
 from pathlib import Path
 from contextlib import asynccontextmanager
-from langchain.messages import SystemMessage,HumanMessage
-from langchain_huggingface import ChatHuggingFace,HuggingFaceEmbeddings
+from langchain_core.messages import SystemMessage,HumanMessage
+from langchain_huggingface import HuggingFaceEmbeddings
 import pymupdf4llm
 from langchain_core.documents import Document
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
-import json
+
 from rag_document_processing.config import settings
 from fastapi import FastAPI
 from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_groq import ChatGroq
+
+from rag_document_processing.schema.questions import QuestionRequest
+
+from rag_document_processing.schema.questions import QuestionRequest
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -31,6 +35,7 @@ vector_store = InMemoryVectorStore(HuggingFaceEmbeddings(
     model_kwargs={"device": "cpu"},
     encode_kwargs={"normalize_embeddings": True},
 ))
+chat_histories = {}
 async def initialize_rag():
 
     pdf_path = Path("Malathy Suresh_Net Full Stack_developer.pdf").resolve()
@@ -91,10 +96,23 @@ async def initialize_rag():
     vector_store.add_documents(chunks)
     
 @app.post("/ask_question")
-async def ask_question(question: str):
+async def ask_question(input_question: QuestionRequest):
+    
+    session_id = input_question.session_id
+    question = input_question.question
+
+   
+    history = chat_histories.setdefault(session_id, [])         #setdefault is used to retrieve the value for the given key (session_id) from the chat_histories dictionary. If the key does not exist, it initializes it with an empty list and returns that list. This ensures that each session has its own separate history of messages.
+                                                                #if session_id not in chat_histories:
+                                                                 #       chat_histories[session_id] = []
+    context_updated = await contextualize_question(
+        question,
+        history
+    )
+
 
     results = vector_store.similarity_search(
-        question,
+        context_updated,
         k=3
     )
 
@@ -117,12 +135,17 @@ async def ask_question(question: str):
     )
 
     human_message = HumanMessage(
-        content=question
+        content=context_updated
     )
 
-    response = langchain_llm.invoke([
+    response = await langchain_llm.ainvoke([
         system_message,
         human_message
+    ])
+    
+    history.extend([                                                    #extend instead of append to add multiple messages to the history list
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": response.content}
     ])
 
     return {
@@ -135,3 +158,42 @@ async def ask_question(question: str):
         for result in results
     ]
 }
+    
+async def contextualize_question(question: str, history: list) -> str:
+
+    history_text = "\n".join(
+        f"{message['role']}: {message['content']}"
+        for message in history
+    )
+
+    system_message = SystemMessage(
+        content="""
+        You are a question contextualization assistant.
+
+        Your task is to rewrite the user's latest question
+        into a single question using the conversation history.
+
+        Rules:
+        1. Resolve references such as "it", "that", "which one", etc.
+        2. Preserve the original intent.
+        3. Do not answer the question.
+        4. Return only the contextualized question.
+        """
+    )
+
+    human_message = HumanMessage(
+        content=f"""
+        Conversation history:
+        {history_text}
+
+        Latest question:
+        {question}
+        """
+    )
+
+    response = await langchain_llm.ainvoke([
+        system_message,
+        human_message
+    ])
+
+    return response.content.strip()

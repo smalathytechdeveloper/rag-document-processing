@@ -1,4 +1,5 @@
 from pathlib import Path
+from contextlib import asynccontextmanager
 from langchain.messages import SystemMessage,HumanMessage
 from langchain_huggingface import ChatHuggingFace,HuggingFaceEmbeddings
 import pymupdf4llm
@@ -10,6 +11,7 @@ from fastapi import FastAPI
 from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_groq import ChatGroq
 
+@asynccontextmanager
 async def lifespan(app: FastAPI):
     await initialize_rag()
     
